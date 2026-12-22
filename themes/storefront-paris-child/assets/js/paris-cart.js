@@ -103,11 +103,34 @@
     // ============================================================
     // DUAL MALL TABS (Clothes vs Home) & BROWSER HISTORY SUPPORT
     // ============================================================
-    function switchToMall(mall, pushHistory) {
+    function showSplitHero() {
+        $('#paris-quick-cards-home, #paris-quick-cards-clothes, #paris-products-section').hide();
+        $('#paris-hero-section').fadeIn(220);
+        if (window.history && window.history.pushState) {
+            const currentUrl = new URL(window.location.href);
+            currentUrl.searchParams.delete('mall');
+            currentUrl.searchParams.delete('filter');
+            window.history.pushState({}, '', currentUrl.toString());
+        }
+    }
+
+    function switchToMall(mall, pushHistory, focusHero) {
         if (!mall) mall = 'clothes';
 
         $('.paris-mall-tab').removeClass('active');
         $('.paris-mall-tab[data-mall="' + mall + '"]').addClass('active');
+
+        if (focusHero) {
+            $('#paris-hero-section').hide();
+            $('#paris-products-section').fadeIn(200);
+            if (mall === 'clothes') {
+                $('#paris-quick-cards-home').hide();
+                $('#paris-quick-cards-clothes').fadeIn(200);
+            } else {
+                $('#paris-quick-cards-clothes').hide();
+                $('#paris-quick-cards-home').fadeIn(200);
+            }
+        }
 
         if (mall === 'clothes') {
             $('#subnav-home').removeClass('active').hide();
@@ -150,64 +173,127 @@
 
         if ($('body').hasClass('home') || $('body').hasClass('paris-home-page')) {
             e.preventDefault();
-            switchToMall(mall, true);
+            switchToMall(mall, true, true);
         } else {
             window.location.href = url;
         }
+    });
+
+    // Click on Split Hero Portal Card
+    $(document).on('click', '.paris-split-card', function(e) {
+        if ($('body').hasClass('home') || $('body').hasClass('paris-home-page')) {
+            e.preventDefault();
+            const mall = $(this).data('choose-mall');
+            switchToMall(mall, true, true);
+            $('html, body').animate({ scrollTop: 0 }, 250);
+        }
+    });
+
+    // Reset Hero back to Split Portal (عرض القسمين معاً)
+    $(document).on('click', '.paris-hero-reset-link', function(e) {
+        e.preventDefault();
+        showSplitHero();
     });
 
     // Handle browser Back / Forward buttons
     window.addEventListener('popstate', function(event) {
         if ($('body').hasClass('home') || $('body').hasClass('paris-home-page')) {
             const urlParams = new URLSearchParams(window.location.search);
-            const mall = urlParams.get('mall') || (event.state && event.state.mall) || 'clothes';
-            switchToMall(mall, false);
+            const mallParam = urlParams.get('mall');
             const filter = urlParams.get('filter') || (event.state && event.state.filter);
-            if (filter) {
-                applyCategoryFilter(filter, false);
+            if (!mallParam && !filter) {
+                showSplitHero();
+                switchToMall('clothes', false, false);
+            } else {
+                const mall = mallParam || (event.state && event.state.mall) || 'clothes';
+                switchToMall(mall, false, true);
+                if (filter) {
+                    applyCategoryFilter(filter, false);
+                }
             }
         }
     });
 
-    function filterProductsByMall(mall) {
-        $('.paris-products-section ul.products li.product').each(function() {
-            const cat = $(this).attr('data-category') || '';
-            const cats = cat.split(/\s+/);
-            if (mall === 'clothes') {
-                if (cats.indexOf('clothes') !== -1 || cats.indexOf('men') !== -1 || cats.indexOf('women') !== -1 || cats.indexOf('kids') !== -1) {
-                    $(this).removeClass('is-hidden').fadeIn(200);
+    let parisCurrentCat = 'clothes';
+    let parisCurrentPage = 1;
+    let parisLoadingProducts = false;
+
+    function loadProductsAjax(categorySlug, page, append) {
+        const $grid = $('#paris-home-products-grid');
+        if (!$grid.length) return;
+        if (parisLoadingProducts) return;
+
+        parisLoadingProducts = true;
+        parisCurrentCat = categorySlug || 'clothes';
+        parisCurrentPage = page || 1;
+
+        const $btn = $('#paris-load-more-btn');
+        const $wrap = $('#paris-load-more-wrap');
+        const $info = $('#paris-products-count-info');
+
+        if (!append) {
+            $grid.css('opacity', '0.45');
+        } else {
+            $btn.prop('disabled', true).find('span:first').text('جاري تحميل المزيد...');
+        }
+
+        $.post(parisAjax.ajaxurl, {
+            action: 'paris_load_products',
+            category: parisCurrentCat,
+            page: parisCurrentPage,
+            per_page: 24
+        }, function(response) {
+            parisLoadingProducts = false;
+            $grid.css('opacity', '1');
+            $btn.prop('disabled', false).find('span:first').text('عرض المزيد من المنتجات');
+
+            if (response && response.success && response.data) {
+                const d = response.data;
+                if (append) {
+                    $grid.append(d.html);
                 } else {
-                    $(this).addClass('is-hidden').hide();
+                    if (d.html && d.html.trim().length > 0) {
+                        $grid.html(d.html);
+                        $('#paris-empty-msg').hide();
+                    } else {
+                        $grid.html('');
+                        if ($('#paris-empty-msg').length) {
+                            $('#paris-empty-msg').show();
+                        } else {
+                            $grid.after('<div id="paris-empty-msg" style="text-align:center;padding:40px 20px;color:#888;"><p>لا توجد منتجات في هذا القسم حالياً.</p></div>');
+                        }
+                    }
                 }
-            } else {
-                if (cats.indexOf('home') !== -1 || cats.indexOf('kitchen') !== -1 || cats.indexOf('decor') !== -1 || cats.indexOf('textiles') !== -1 || cats.indexOf('cleaning') !== -1 || cats.indexOf('organization') !== -1) {
-                    $(this).removeClass('is-hidden').fadeIn(200);
+
+                $grid.attr('data-category', d.category).attr('data-page', d.page);
+
+                if (d.total > 0) {
+                    $info.html('عرض <strong>' + Number(d.shown).toLocaleString('en-US') + '</strong> من أصل <strong>' + Number(d.total).toLocaleString('en-US') + '</strong> منتج');
+                    $wrap.show();
+                    if (d.has_more) {
+                        $btn.show();
+                    } else {
+                        $btn.hide();
+                    }
                 } else {
-                    $(this).addClass('is-hidden').hide();
+                    $wrap.hide();
                 }
             }
+        }).fail(function() {
+            parisLoadingProducts = false;
+            $grid.css('opacity', '1');
+            $btn.prop('disabled', false).find('span:first').text('عرض المزيد من المنتجات');
         });
     }
 
-    // Instant Category Filter driven by the main top subnav
+    function filterProductsByMall(mall) {
+        loadProductsAjax(mall, 1, false);
+    }
+
+    // Instant Category Filter driven by the main top subnav or quick cards
     function applyCategoryFilter(filter, pushHistory) {
-        if (!filter || filter === 'all') {
-            $('.paris-products-section ul.products li.product').removeClass('is-hidden').fadeIn(200);
-        } else if (filter === 'clothes') {
-            filterProductsByMall('clothes');
-        } else if (filter === 'home') {
-            filterProductsByMall('home');
-        } else {
-            $('.paris-products-section ul.products li.product').each(function() {
-                const cat = $(this).attr('data-category') || '';
-                const cats = cat.split(/\s+/);
-                if (cats.indexOf(filter) !== -1) {
-                    $(this).removeClass('is-hidden').fadeIn(200);
-                } else {
-                    $(this).addClass('is-hidden').hide();
-                }
-            });
-        }
+        const targetSlug = (!filter || filter === 'all') ? 'all' : filter;
+        loadProductsAjax(targetSlug, 1, false);
 
         // Highlight the corresponding link in the top subnav bar
         $('.paris-subnav-list a.subnav-link').each(function() {
@@ -225,6 +311,15 @@
         }
     }
 
+    // Load More button click
+    $(document).on('click', '#paris-load-more-btn', function(e) {
+        e.preventDefault();
+        const $grid = $('#paris-home-products-grid');
+        const cat = $grid.attr('data-category') || parisCurrentCat;
+        const nextPage = (parseInt($grid.attr('data-page'), 10) || parisCurrentPage) + 1;
+        loadProductsAjax(cat, nextPage, true);
+    });
+
     // Top Subnav item click on Homepage: smoothly filter products grid
     $(document).on('click', '.paris-subnav-list a.subnav-link:not(.subnav-discount)', function(e) {
         if ($('body').hasClass('home') || $('body').hasClass('paris-home-page')) {
@@ -235,6 +330,8 @@
             else if (href.indexOf('/clothes/kids') !== -1) filter = 'kids';
             else if (href.indexOf('/clothes') !== -1) filter = 'clothes';
             else if (href.indexOf('/home/kitchen') !== -1) filter = 'kitchen';
+            else if (href.indexOf('/home/serving') !== -1) filter = 'serving';
+            else if (href.indexOf('/home/appliances') !== -1) filter = 'appliances';
             else if (href.indexOf('/home/decor') !== -1) filter = 'decor';
             else if (href.indexOf('/textiles') !== -1) filter = 'textiles';
             else if (href.indexOf('/home/organization') !== -1) filter = 'organization';
@@ -247,15 +344,26 @@
                 $(this).addClass('active');
 
                 // Determine mall
-                const isHome = ['home', 'kitchen', 'decor', 'textiles', 'organization', 'cleaning'].indexOf(filter) !== -1;
+                const isHome = ['home', 'kitchen', 'serving', 'appliances', 'decor', 'textiles', 'organization', 'cleaning'].indexOf(filter) !== -1;
                 const targetMall = isHome ? 'home' : 'clothes';
                 
                 // Switch mall if different
                 const activeMall = $('.paris-mall-tab.active').data('mall');
                 if (activeMall !== targetMall) {
-                    switchToMall(targetMall, false);
+                    switchToMall(targetMall, false, true);
                     $('.paris-subnav-list a.subnav-link').removeClass('active');
                     $(this).addClass('active');
+                } else {
+                    // Hide portal hero & show products + matching quick cards when filtering
+                    $('#paris-hero-section').hide();
+                    $('#paris-products-section').show();
+                    if (targetMall === 'clothes') {
+                        $('#paris-quick-cards-home').hide();
+                        $('#paris-quick-cards-clothes').fadeIn(200);
+                    } else {
+                        $('#paris-quick-cards-clothes').hide();
+                        $('#paris-quick-cards-home').fadeIn(200);
+                    }
                 }
 
                 applyCategoryFilter(filter, true);
@@ -271,6 +379,23 @@
         }
     });
 
+    // Quick Category Cards instant filter on Homepage
+    $(document).on('click', '.paris-quick-cards-section a.quick-card-item[data-quick-filter]', function(e) {
+        if ($('body').hasClass('home') || $('body').hasClass('paris-home-page')) {
+            const filter = $(this).data('quick-filter');
+            if (filter) {
+                e.preventDefault();
+                applyCategoryFilter(filter, true);
+                const $productsSec = $('.paris-products-section');
+                if ($productsSec.length) {
+                    $('html, body').animate({
+                        scrollTop: $productsSec.offset().top - 70
+                    }, 300);
+                }
+            }
+        }
+    });
+
     // Run active filter on load and support direct ?mall= or ?filter= URLs
     $(function() {
         if ($('body').hasClass('home') || $('body').hasClass('paris-home-page')) {
@@ -279,16 +404,17 @@
             const filterParam = urlParams.get('filter');
 
             if (mallParam) {
-                switchToMall(mallParam, false);
+                switchToMall(mallParam, false, true);
                 if (filterParam) {
                     applyCategoryFilter(filterParam, false);
                 }
             } else if (filterParam) {
                 const mall = (['clothes', 'men', 'women', 'kids'].indexOf(filterParam) !== -1) ? 'clothes' : 'home';
-                switchToMall(mall, false);
+                switchToMall(mall, false, true);
                 applyCategoryFilter(filterParam, false);
             } else {
-                switchToMall('clothes', false);
+                // Default landing: keep Split Hero Portal visible!
+                switchToMall('clothes', false, false);
             }
         }
     });
@@ -298,6 +424,95 @@
         e.preventDefault();
         e.stopPropagation();
         $(this).toggleClass('favorited');
+    });
+
+    // ============================================================
+    // LIVE INSTANT SEARCH BAR (AJAX Dropdown + Clean Submit)
+    // ============================================================
+    let parisSearchTimer = null;
+    const $searchForm  = $('#paris-search-form');
+    const $searchInput = $('#paris-search-input');
+    const $searchScope = $('#paris-search-scope');
+    const $searchDrop  = $('#paris-live-search-dropdown');
+
+    function runLiveSearch() {
+        const q = ($searchInput.val() || '').trim();
+        const scope = $searchScope.val() || '';
+
+        if (q.length < 2) {
+            $searchDrop.hide().empty();
+            return;
+        }
+
+        $searchDrop.html('<div class="paris-search-empty">جاري البحث...</div>').show();
+
+        $.post(parisAjax.ajaxurl, {
+            action: 'paris_live_search',
+            q: q,
+            scope: scope
+        }, function(res) {
+            if (!res || !res.success || !res.data) {
+                $searchDrop.hide();
+                return;
+            }
+            const items = res.data.items || [];
+            const total = res.data.total || 0;
+            const searchUrl = res.data.search_url || '#';
+
+            if (items.length === 0) {
+                $searchDrop.html('<div class="paris-search-empty">لا توجد نتائج مطابقة لـ "' + $('<div>').text(q).html() + '"</div>').show();
+                return;
+            }
+
+            let html = items.map(function(item) {
+                return '<a href="' + item.url + '" class="paris-search-result-item">' +
+                    '<img src="' + item.img + '" class="paris-search-result-thumb" alt="">' +
+                    '<div class="paris-search-result-info">' +
+                        '<span class="paris-search-result-title">' + $('<div>').text(item.title).html() + '</span>' +
+                        (item.cat ? '<span class="paris-search-result-cat">' + $('<div>').text(item.cat).html() + '</span>' : '') +
+                    '</div>' +
+                    '<span class="paris-search-result-price">' + item.price + '</span>' +
+                '</a>';
+            }).join('');
+
+            html += '<a href="' + searchUrl + '" class="paris-search-view-all">عرض كل النتائج (' + Number(total).toLocaleString('en-US') + ' منتج) &larr;</a>';
+            $searchDrop.html(html).show();
+        });
+    }
+
+    $searchInput.on('input', function() {
+        clearTimeout(parisSearchTimer);
+        parisSearchTimer = setTimeout(runLiveSearch, 240);
+    });
+
+    $searchScope.on('change', function() {
+        if (($searchInput.val() || '').trim().length >= 2) {
+            runLiveSearch();
+        }
+    });
+
+    // Prevent empty product_cat query param on full form submit
+    $searchForm.on('submit', function(e) {
+        const q = ($searchInput.val() || '').trim();
+        if (!q) {
+            e.preventDefault();
+            $searchInput.focus();
+            return;
+        }
+        if (!$searchScope.val()) {
+            $searchScope.prop('disabled', true);
+            setTimeout(function() { $searchScope.prop('disabled', false); }, 100);
+        }
+    });
+
+    // Close dropdown on outside click or Escape
+    $(document).on('click', function(e) {
+        if (!$(e.target).closest('#paris-search-form').length) {
+            $searchDrop.hide();
+        }
+    });
+    $searchInput.on('keydown', function(e) {
+        if (e.key === 'Escape') $searchDrop.hide();
     });
 
     // ============================================================

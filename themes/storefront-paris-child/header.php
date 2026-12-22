@@ -5,7 +5,7 @@ defined('ABSPATH') || exit;
 // ------------------------------------------------------------
 // Active mall detection: 'clothes' or 'home'
 // ------------------------------------------------------------
-$paris_home_slugs = ['home', 'kitchen', 'decor', 'textiles', 'cleaning', 'organization', 'appliances', 'cookware'];
+$paris_home_slugs = ['home', 'kitchen', 'serving', 'appliances', 'decor', 'textiles', 'cleaning', 'organization', 'cookware'];
 $paris_home_term  = get_term_by('slug', 'home', 'product_cat');
 $paris_home_id    = ($paris_home_term && ! is_wp_error($paris_home_term)) ? (int) $paris_home_term->term_id : 0;
 
@@ -131,14 +131,14 @@ $search_scope = isset($_GET['product_cat']) ? sanitize_title(wp_unslash($_GET['p
       </div>
     </a>
 
-    <!-- Center Search Bar (scope + input + submit) -->
-    <form class="paris-search-bar" role="search" method="get" action="<?php echo esc_url(home_url('/')); ?>">
-      <select name="product_cat" class="paris-search-scope" aria-label="نطاق البحث">
+    <!-- Center Search Bar (scope + input + submit + live dropdown) -->
+    <form class="paris-search-bar" id="paris-search-form" role="search" method="get" action="<?php echo esc_url(home_url('/')); ?>">
+      <select name="product_cat" id="paris-search-scope" class="paris-search-scope" aria-label="نطاق البحث">
         <option value="">كل الأقسام</option>
         <option value="clothes" <?php selected($search_scope, 'clothes'); ?>>الملابس</option>
         <option value="home" <?php selected($search_scope, 'home'); ?>>الأدوات المنزلية</option>
       </select>
-      <input type="text" name="s" class="paris-search-input" placeholder="ابحث عن الملابس، الأدوات المنزلية، أو الديكور..." value="<?php echo esc_attr(get_search_query()); ?>" autocomplete="off" aria-label="بحث في المتجر">
+      <input type="text" name="s" id="paris-search-input" class="paris-search-input" placeholder="ابحث عن الملابس، الأدوات المنزلية، أو الديكور..." value="<?php echo esc_attr(get_search_query()); ?>" autocomplete="off" aria-label="بحث في المتجر">
       <input type="hidden" name="post_type" value="product">
       <button type="submit" class="paris-search-btn" aria-label="بحث">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -146,6 +146,7 @@ $search_scope = isset($_GET['product_cat']) ? sanitize_title(wp_unslash($_GET['p
           <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
         </svg>
       </button>
+      <div class="paris-live-search-dropdown" id="paris-live-search-dropdown" style="display:none;"></div>
     </form>
 
     <!-- Header Actions (Left in RTL) -->
@@ -191,10 +192,12 @@ $paris_nav = [
     'home' => [
         ['label' => 'كل الأدوات المنزلية', 'url' => home_url('/product-category/home/'),               'slug' => 'home', 'all' => true],
         ['label' => 'أدوات المطبخ',        'url' => home_url('/product-category/home/kitchen/'),       'slug' => 'kitchen'],
-        ['label' => 'ديكورات',             'url' => home_url('/product-category/home/decor/'),         'slug' => 'decor'],
-        ['label' => 'مفروشات',             'url' => home_url('/product-category/textiles/'),           'slug' => 'textiles'],
+        ['label' => 'تقديم وضيافة',        'url' => home_url('/product-category/home/serving/'),       'slug' => 'serving'],
+        ['label' => 'أجهزة كهربائية',      'url' => home_url('/product-category/home/appliances/'),    'slug' => 'appliances'],
         ['label' => 'تنظيم',               'url' => home_url('/product-category/home/organization/'),  'slug' => 'organization'],
         ['label' => 'تنظيف',               'url' => home_url('/product-category/home/cleaning/'),      'slug' => 'cleaning'],
+        ['label' => 'ديكورات',             'url' => home_url('/product-category/home/decor/'),         'slug' => 'decor'],
+        ['label' => 'مفروشات',             'url' => home_url('/product-category/home/textiles/'),      'slug' => 'textiles'],
         ['label' => 'تخفيضات الأدوات %',   'url' => home_url('/product-category/home/?on_sale=1'),     'slug' => 'home', 'sale' => true],
     ],
 ];

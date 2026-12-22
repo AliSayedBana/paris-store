@@ -369,6 +369,9 @@ add_filter('woocommerce_return_to_shop_redirect', function() {
 });
 
 add_action('template_redirect', function() {
+    if (is_search() || (isset($_GET['s']) && trim((string)$_GET['s']) !== '')) {
+        return;
+    }
     if (is_shop() || (function_exists('is_page') && is_page(790))) {
         wp_safe_redirect(home_url('/'), 301);
         exit;
@@ -484,7 +487,7 @@ add_filter('woocommerce_cart_item_name', function($name, $cart_item, $cart_item_
     if (class_exists('PWO_Message')) {
         $is_home = PWO_Message::is_home_product($product_id);
     } else {
-        $home_slugs = ['home', 'kitchen', 'decor', 'textiles', 'cleaning', 'organization', 'appliances', 'cookware'];
+        $home_slugs = ['home', 'kitchen', 'serving', 'appliances', 'decor', 'textiles', 'cleaning', 'organization', 'cookware'];
         $terms      = get_the_terms($product_id, 'product_cat');
         if ($terms && !is_wp_error($terms)) {
             foreach ($terms as $term) {
@@ -614,219 +617,204 @@ add_action( 'woocommerce_payment_complete', function ( $order_id ) {
 }, 5 );
 
 // ============================================================
-// 19. REST API BRIDGE FOR CUSTOM ADMIN PANEL (Paris Store Sync)
+// 19. NATIVE WORDPRESS ADMIN PORTAL (/paris-login & /paris-admin)
 // ============================================================
-add_action('rest_api_init', function () {
-    register_rest_route('paris/v1', '/sync-product', [
-        'methods'             => 'POST',
-        'callback'            => 'paris_api_sync_product',
-        'permission_callback' => '__return_true',
-    ]);
+require_once get_stylesheet_directory() . '/inc/paris-admin-portal.php';
 
-    register_rest_route('paris/v1', '/delete-product', [
-        'methods'             => 'POST',
-        'callback'            => 'paris_api_delete_product',
-        'permission_callback' => '__return_true',
-    ]);
+// ============================================================
+// 20. FAST AJAX PRODUCT LOADER & PAGINATION (Supports 3,200+ Products)
+// ============================================================
+add_action('wp_ajax_paris_load_products', 'paris_ajax_load_products');
+add_action('wp_ajax_nopriv_paris_load_products', 'paris_ajax_load_products');
+function paris_ajax_load_products() {
+    $category = isset($_POST['category']) ? sanitize_key(wp_unslash($_POST['category'])) : 'clothes';
+    $page     = isset($_POST['page']) ? max(1, (int) $_POST['page']) : 1;
+    $per_page = isset($_POST['per_page']) ? min(48, max(6, (int) $_POST['per_page'])) : 24;
 
-    register_rest_route('paris/v1', '/products', [
-        'methods'             => 'GET',
-        'callback'            => 'paris_api_get_products',
-        'permission_callback' => '__return_true',
-    ]);
-});
+    $args = [
+        'post_type'           => 'product',
+        'post_status'         => 'publish',
+        'posts_per_page'      => $per_page,
+        'paged'               => $page,
+        'ignore_sticky_posts' => true,
+        'orderby'             => [
+            'menu_order' => 'ASC',
+            'date'       => 'DESC',
+        ],
+    ];
 
-function paris_api_sync_product($request) {
-    $params = $request->get_json_params();
-    if (empty($params)) {
-        $params = $request->get_params();
-    }
-
-    $title = sanitize_text_field($params['title'] ?? '');
-    if (empty($title)) {
-        return new WP_Error('missing_title', 'اسم المنتج مطلوب', ['status' => 400]);
-    }
-
-    $product_id = !empty($params['wp_id']) ? (int)$params['wp_id'] : 0;
-    if ($product_id <= 0 && !empty($params['id']) && is_numeric($params['id']) && (int)$params['id'] > 1000) {
-        $product_id = (int)$params['id'];
-    }
-
-    $product = null;
-    if ($product_id > 0) {
-        $product = wc_get_product($product_id);
-    }
-    if (empty($product)) {
-        $product = new WC_Product_Simple();
-    }
-
-    // Basic fields
-    $product->set_name($title);
-    $status = (!empty($params['published']) && ($params['published'] === false || $params['published'] === 'false')) || (!empty($params['status']) && $params['status'] === 'hidden') ? 'draft' : 'publish';
-    $product->set_status($status);
-    
-    $regular_price = !empty($params['regularPrice']) ? floatval($params['regularPrice']) : (!empty($params['regular_price']) ? floatval($params['regular_price']) : floatval($params['price'] ?? 0));
-    $price = !empty($params['price']) ? floatval($params['price']) : $regular_price;
-    
-    if ($regular_price > $price && $price > 0) {
-        $product->set_regular_price($regular_price);
-        $product->set_sale_price($price);
-        $product->set_price($price);
-    } else {
-        $product->set_regular_price($price);
-        $product->set_sale_price('');
-        $product->set_price($price);
-    }
-
-    if (!empty($params['description'])) {
-        $product->set_description(wp_kses_post($params['description']));
-    }
-    if (!empty($params['short_description'])) {
-        $product->set_short_description(wp_kses_post($params['short_description']));
-    }
-
-    // Save product to get ID
-    $saved_id = $product->save();
-
-    // Discount badge
-    if ($regular_price > $price && $price > 0) {
-        $pct = round((($regular_price - $price) / $regular_price) * 100);
-        update_post_meta($saved_id, '_paris_discount_tag', 'خصم ' . $pct . '%');
-    } else {
-        delete_post_meta($saved_id, '_paris_discount_tag');
-    }
-
-    // Map Categories
-    $mall = sanitize_text_field($params['mall'] ?? 'clothes');
-    $category_slug = sanitize_text_field($params['category_slug'] ?? $params['category'] ?? '');
-    
-    if (strpos($category_slug, ' ') !== false) {
-        $parts = explode(' ', $category_slug);
-        $category_slug = end($parts);
-    }
-
-    $cat_ids = [];
-    $mall_term = get_term_by('slug', $mall, 'product_cat');
-    if ($mall_term) {
-        $cat_ids[] = (int)$mall_term->term_id;
-    }
-
-    $sub_term = null;
-    if (!empty($category_slug) && $category_slug !== $mall) {
-        $sub_term = get_term_by('slug', $category_slug, 'product_cat');
-        if ($sub_term) {
-            $cat_ids[] = (int)$sub_term->term_id;
-        }
-    }
-
-    if (!empty($cat_ids)) {
-        wp_set_post_terms($saved_id, $cat_ids, 'product_cat');
-    }
-
-    // Meta labels
-    $parent_label = ($mall === 'clothes') ? 'قسم الملابس' : 'قسم الأدوات المنزلية';
-    update_post_meta($saved_id, '_paris_parent_label', $parent_label);
-
-    if ($sub_term) {
-        update_post_meta($saved_id, '_paris_cat_name', $sub_term->name);
-    } else {
-        update_post_meta($saved_id, '_paris_cat_name', $parent_label);
-    }
-
-    update_post_meta($saved_id, '_paris_is_new', 'yes');
-
-    // Image handling
-    $image_url = sanitize_text_field($params['image_url'] ?? $params['image'] ?? '');
-    if (!empty($image_url)) {
-        if (strpos($image_url, 'http') === false) {
-            $image_url = 'http://paris-store.local' . $image_url;
-        }
-        update_post_meta($saved_id, '_paris_external_img', $image_url);
-    }
-
-    return rest_ensure_response([
-        'ok'          => true,
-        'product_id'  => $saved_id,
-        'permalink'   => get_permalink($saved_id),
-        'title'       => $title,
-        'price'       => $price,
-        'message'     => 'تمت المزامنة بنجاح مع ووكومرس!'
-    ]);
-}
-
-function paris_api_delete_product($request) {
-    $params = $request->get_json_params();
-    if (empty($params)) $params = $request->get_params();
-    $id = (int)($params['id'] ?? $params['wp_id'] ?? 0);
-    if ($id <= 0) {
-        return new WP_Error('invalid_id', 'معرف المنتج غير صحيح', ['status' => 400]);
-    }
-    $product = wc_get_product($id);
-    if (!$product) {
-        return new WP_Error('not_found', 'المنتج غير موجود في ووكومرس', ['status' => 404]);
-    }
-    $product->delete(true);
-    return rest_ensure_response(['ok' => true, 'message' => 'تم حذف المنتج من ووكومرس']);
-}
-
-function paris_api_get_products($request) {
-    $query = new WC_Product_Query([
-        'limit'   => 150,
-        'orderby' => 'date',
-        'order'   => 'DESC',
-        'status'  => ['publish', 'draft'],
-    ]);
-    $products = $query->get_products();
-    $list = [];
-
-    foreach ($products as $p) {
-        $id = $p->get_id();
-        $terms = get_the_terms($id, 'product_cat');
-        $cat_slugs = [];
-        $mall = 'clothes';
-        if ($terms && !is_wp_error($terms)) {
-            foreach ($terms as $t) {
-                $cat_slugs[] = $t->slug;
-                if (in_array($t->slug, ['home', 'kitchen', 'decor', 'textiles', 'cleaning', 'organization'])) {
-                    $mall = 'home';
-                }
-            }
-        }
-
-        $img = get_the_post_thumbnail_url($id, 'woocommerce_thumbnail');
-        if (!$img) {
-            $img = get_post_meta($id, '_paris_external_img', true);
-        }
-        if (!$img) {
-            $img = wc_placeholder_img_src('woocommerce_thumbnail');
-        }
-
-        $regular = floatval($p->get_regular_price());
-        $sale = floatval($p->get_sale_price());
-        $price = $sale > 0 ? $sale : floatval($p->get_price());
-
-        $discount_tag = get_post_meta($id, '_paris_discount_tag', true);
-        $badge = $discount_tag ? $discount_tag : '';
-
-        $list[] = [
-            'id'            => $id,
-            'wp_id'         => $id,
-            'title'         => $p->get_name(),
-            'mall'          => $mall,
-            'category'      => implode(' ', $cat_slugs),
-            'chip'          => get_post_meta($id, '_paris_cat_name', true) ?: ($mall === 'home' ? 'أدوات منزلية' : 'ملابس'),
-            'price'         => $price,
-            'regularPrice'  => $regular > $price ? $regular : null,
-            'badge'         => $badge,
-            'discountBadge' => $badge,
-            'image'         => $img,
-            'published'     => $p->get_status() === 'publish',
-            'sizes'         => [],
-            'permalink'     => get_permalink($id),
+    if (!empty($category) && $category !== 'all') {
+        $args['tax_query'] = [
+            [
+                'taxonomy' => 'product_cat',
+                'field'    => 'slug',
+                'terms'    => [$category],
+            ],
         ];
     }
 
-    return rest_ensure_response($list);
+    $query = new WP_Query($args);
+    ob_start();
+    if ($query->have_posts()) {
+        while ($query->have_posts()) {
+            $query->the_post();
+            wc_get_template_part('content', 'product');
+        }
+        wp_reset_postdata();
+    }
+    $html = ob_get_clean();
+
+    $total     = (int) $query->found_posts;
+    $max_pages = (int) $query->max_num_pages;
+    $shown     = min($total, $page * $per_page);
+
+    wp_send_json_success([
+        'html'      => $html,
+        'total'     => $total,
+        'shown'     => $shown,
+        'page'      => $page,
+        'max_pages' => $max_pages,
+        'has_more'  => $page < $max_pages,
+        'category'  => $category,
+    ]);
+}
+
+// ============================================================
+// 21. SMART ARABIC LIVE SEARCH & FULL SEARCH ENHANCEMENT
+// ============================================================
+function paris_build_arabic_like_sql($term_str, $wpdb) {
+    // Normalize Arabic letters so 'صينية' matches 'صينيه', 'أطباق' matches 'اطباق', 'شاي' matches 'شاى'
+    $norm_expr = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(p.post_title, 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ة', 'ه'), 'ى', 'ي')";
+    $clean = str_replace(['أ', 'إ', 'آ', 'ة', 'ى'], ['ا', 'ا', 'ا', 'ه', 'ي'], trim($term_str));
+    $words = preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY);
+    $conds = [];
+    foreach ($words as $w) {
+        $like = '%' . $wpdb->esc_like($w) . '%';
+        $conds[] = $wpdb->prepare("({$norm_expr} LIKE %s)", $like);
+    }
+    return !empty($conds) ? implode(' AND ', $conds) : '1=1';
+}
+
+// Prevent WordPress canonical redirect from stripping ?s=...&post_type=product
+add_filter('redirect_canonical', function($redirect_url) {
+    if (isset($_GET['s']) && trim((string)$_GET['s']) !== '') {
+        return false;
+    }
+    return $redirect_url;
+});
+
+// Enhance main WordPress product search query with Arabic normalization + clean empty product_cat
+add_action('pre_get_posts', function($query) {
+    if (is_admin() || !$query->is_main_query() || !$query->is_search()) return;
+    if (isset($_GET['product_cat']) && trim((string)$_GET['product_cat']) === '') {
+        $query->set('product_cat', '');
+    }
+    if (!empty($_GET['post_type']) && $_GET['post_type'] === 'product') {
+        $query->set('post_type', 'product');
+        $query->set('posts_per_page', 24);
+    }
+});
+
+add_filter('posts_search', function($search, $wp_query) {
+    global $wpdb;
+    if (is_admin() || !$wp_query->is_search()) return $search;
+    $s = trim((string) $wp_query->get('s'));
+    if ($s === '') return $search;
+
+    $norm_title = "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE({$wpdb->posts}.post_title, 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ة', 'ه'), 'ى', 'ي')";
+    $clean = str_replace(['أ', 'إ', 'آ', 'ة', 'ى'], ['ا', 'ا', 'ا', 'ه', 'ي'], $s);
+    $words = preg_split('/\s+/u', $clean, -1, PREG_SPLIT_NO_EMPTY);
+    if (empty($words)) return $search;
+
+    $clauses = [];
+    foreach ($words as $w) {
+        $like = '%' . $wpdb->esc_like($w) . '%';
+        $clauses[] = $wpdb->prepare("({$norm_title} LIKE %s OR {$wpdb->posts}.post_content LIKE %s)", $like, $like);
+    }
+    return ' AND (' . implode(' AND ', $clauses) . ') ';
+}, 20, 2);
+
+// AJAX Live Search Dropdown
+add_action('wp_ajax_paris_live_search', 'paris_ajax_live_search');
+add_action('wp_ajax_nopriv_paris_live_search', 'paris_ajax_live_search');
+function paris_ajax_live_search() {
+    global $wpdb;
+    $q     = isset($_POST['q']) ? sanitize_text_field(wp_unslash($_POST['q'])) : '';
+    $scope = isset($_POST['scope']) ? sanitize_key(wp_unslash($_POST['scope'])) : '';
+
+    if (mb_strlen($q, 'UTF-8') < 2) {
+        wp_send_json_success(['items' => [], 'total' => 0]);
+    }
+
+    $where_search = paris_build_arabic_like_sql($q, $wpdb);
+    $join_cat = '';
+    $where_cat = '';
+
+    if (in_array($scope, ['clothes', 'home'], true)) {
+        $term = get_term_by('slug', $scope, 'product_cat');
+        if ($term && !is_wp_error($term)) {
+            $tt_id = (int) $wpdb->get_var($wpdb->prepare(
+                "SELECT term_taxonomy_id FROM {$wpdb->term_taxonomy} WHERE term_id = %d AND taxonomy = 'product_cat'",
+                (int) $term->term_id
+            ));
+            if ($tt_id > 0) {
+                $join_cat  = "INNER JOIN {$wpdb->term_relationships} tr ON p.ID = tr.object_id";
+                $where_cat = "AND tr.term_taxonomy_id = {$tt_id}";
+            }
+        }
+    }
+
+    $total = (int) $wpdb->get_var(
+        "SELECT COUNT(DISTINCT p.ID)
+         FROM {$wpdb->posts} p
+         {$join_cat}
+         WHERE p.post_type = 'product' AND p.post_status = 'publish'
+           {$where_cat}
+           AND ({$where_search})"
+    );
+
+    $rows = $wpdb->get_results(
+        "SELECT DISTINCT p.ID, p.post_title
+         FROM {$wpdb->posts} p
+         {$join_cat}
+         WHERE p.post_type = 'product' AND p.post_status = 'publish'
+           {$where_cat}
+           AND ({$where_search})
+         ORDER BY p.ID DESC
+         LIMIT 8"
+    );
+
+    $items = [];
+    foreach ($rows as $row) {
+        $pid = (int) $row->ID;
+        $img = get_the_post_thumbnail_url($pid, 'woocommerce_thumbnail');
+        if (!$img) $img = get_post_meta($pid, '_paris_external_img', true);
+        if (!$img) $img = wc_placeholder_img_src('woocommerce_thumbnail');
+
+        $price = get_post_meta($pid, '_price', true);
+        $cat   = get_post_meta($pid, '_paris_cat_name', true) ?: get_post_meta($pid, '_paris_parent_label', true);
+
+        $items[] = [
+            'id'    => $pid,
+            'title' => $row->post_title,
+            'price' => $price !== '' ? number_format((float)$price, 0) . ' ج.م' : '',
+            'cat'   => $cat,
+            'img'   => $img,
+            'url'   => get_permalink($pid),
+        ];
+    }
+
+    $search_url = add_query_arg(array_filter([
+        's'           => $q,
+        'post_type'   => 'product',
+        'product_cat' => in_array($scope, ['clothes', 'home'], true) ? $scope : null,
+    ]), home_url('/'));
+
+    wp_send_json_success([
+        'items'      => $items,
+        'total'      => $total,
+        'search_url' => $search_url,
+    ]);
 }
 
 
