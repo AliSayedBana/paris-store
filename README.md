@@ -1,6 +1,13 @@
 # 🏛️ مول باريس التجاري (Paris Commercial Mall)
 ### متجر إلكتروني فاخر مبني على WooCommerce & WordPress مع تكامل ذكي لتأكيد الطلبات عبر واتساب
 
+> ### 📄 دليل التشغيل والرفع والتسليم الشامل (PDF)
+> **للعرض والتحميل المباشر:**
+> - 👁️ **[فتح وقراءة الدليل مباشرة (PDF)](./دليل-التسليم-والرفع-مول-باريس.pdf)**
+> - ⬇️ **[تحميل ملف الـ PDF مباشرة](https://github.com/AliSayedBana/paris-store/raw/main/%D8%AF%D9%84%D9%8A%D9%84-%D8%A7%D9%84%D8%AA%D8%B3%D9%84%D9%8A%D9%85-%D9%88%D8%A7%D9%84%D8%B1%D9%81%D8%B9-%D9%85%D9%88%D9%84-%D8%A8%D8%A7%D8%B1%D9%8A%D8%B3.pdf)**
+>
+> *(يشمل: الفرق بين لوحة الأدمن `/paris-admin` ولوحة ووردبريس `/wp-admin`، بيانات الدخول، خطوات شراء الدومين والرفع أونلاين، ودليل التسليم للعميل)*
+
 🔗 **رابط المستودع على GitHub:** [https://github.com/AliSayedBana/paris-store](https://github.com/AliSayedBana/paris-store)
 
 ---
