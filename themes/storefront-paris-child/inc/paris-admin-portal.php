@@ -243,6 +243,18 @@ add_action('rest_api_init', function () {
         'callback'            => 'paris_portal_api_studio_images',
         'permission_callback' => 'paris_portal_require_auth',
     ]);
+
+    register_rest_route('paris/v1', '/orders', [
+        'methods'             => 'GET',
+        'callback'            => 'paris_portal_api_get_orders',
+        'permission_callback' => 'paris_portal_require_auth',
+    ]);
+
+    register_rest_route('paris/v1', '/orders/status', [
+        'methods'             => 'POST',
+        'callback'            => 'paris_portal_api_update_order_status',
+        'permission_callback' => 'paris_portal_require_auth',
+    ]);
 });
 
 function paris_portal_require_auth($request) {
@@ -685,4 +697,154 @@ function paris_portal_api_studio_images($request) {
         }
     }
     return rest_ensure_response(array_values($images));
+}
+
+// --- Orders & Sales Analytics (Protected + RBAC) ---
+function paris_portal_api_get_orders($request) {
+    $session = paris_portal_get_session($request);
+    $status_filter = sanitize_key((string) ($request->get_param('status') ?: 'all'));
+
+    if (!function_exists('wc_get_orders')) {
+        return rest_ensure_response([
+            'ok'      => true,
+            'summary' => ['total_revenue' => 0, 'today_revenue' => 0, 'total_orders' => 0, 'pending_orders' => 0, 'completed_orders' => 0],
+            'orders'  => [],
+        ]);
+    }
+
+    $wc_orders = wc_get_orders([
+        'limit'   => 120,
+        'orderby' => 'date',
+        'order'   => 'DESC',
+        'type'    => 'shop_order',
+    ]);
+
+    $home_slugs = ['home', 'kitchen', 'serving', 'appliances', 'decor', 'textiles', 'cleaning', 'organization'];
+    $status_labels = [
+        'pending'    => 'بانتظار الدفع',
+        'processing' => 'قيد التجهيز',
+        'on-hold'    => 'قيد الانتظار',
+        'completed'  => 'مكتمل ✅',
+        'cancelled'  => 'ملغي',
+        'refunded'   => 'مسترجع',
+        'failed'     => 'فشل',
+    ];
+
+    $today_ymd = current_time('Y-m-d');
+    $summary = [
+        'total_revenue'    => 0.0,
+        'today_revenue'    => 0.0,
+        'total_orders'     => 0,
+        'pending_orders'   => 0,
+        'completed_orders' => 0,
+    ];
+    $list = [];
+
+    foreach ($wc_orders as $order) {
+        if (!($order instanceof WC_Order)) continue;
+
+        $items_desc = [];
+        $dept_total = 0.0;
+        $has_matching_item = ($session['mall'] === 'all');
+
+        foreach ($order->get_items() as $item) {
+            $pid = (int) $item->get_product_id();
+            $qty = (int) $item->get_quantity();
+            $line_total = (float) $item->get_total();
+
+            $is_home = false;
+            if ($pid > 0) {
+                $terms = wp_get_post_terms($pid, 'product_cat', ['fields' => 'slugs']);
+                if (is_array($terms) && array_intersect($terms, $home_slugs)) {
+                    $is_home = true;
+                }
+            }
+
+            if ($session['mall'] === 'all' || ($session['mall'] === 'home' && $is_home) || ($session['mall'] === 'clothes' && !$is_home)) {
+                $has_matching_item = true;
+                $dept_total += $line_total;
+                $items_desc[] = $item->get_name() . ' ×' . $qty;
+            }
+        }
+
+        if (!$has_matching_item) continue;
+
+        $st = $order->get_status();
+        $order_total = ($session['mall'] === 'all') ? (float) $order->get_total() : $dept_total;
+        $date_obj = $order->get_date_created();
+        $date_str = $date_obj ? $date_obj->date_i18n('Y-m-d H:i') : '';
+        $date_ymd = $date_obj ? $date_obj->date_i18n('Y-m-d') : '';
+
+        $summary['total_orders']++;
+        if (in_array($st, ['pending', 'processing', 'on-hold'], true)) {
+            $summary['pending_orders']++;
+        } elseif ($st === 'completed') {
+            $summary['completed_orders']++;
+        }
+        if (!in_array($st, ['cancelled', 'refunded', 'failed'], true)) {
+            $summary['total_revenue'] += $order_total;
+            if ($date_ymd === $today_ymd) {
+                $summary['today_revenue'] += $order_total;
+            }
+        }
+
+        if ($status_filter !== 'all' && $st !== $status_filter) {
+            continue;
+        }
+
+        $phone = trim((string) $order->get_billing_phone());
+        $wa_phone = preg_replace('/[^0-9]/', '', $phone);
+        if (strpos($wa_phone, '0') === 0 && strlen($wa_phone) === 11) {
+            $wa_phone = '2' . $wa_phone;
+        }
+
+        $customer_name = trim($order->get_billing_first_name() . ' ' . $order->get_billing_last_name());
+        if ($customer_name === '') $customer_name = 'عميل زائر';
+
+        $city = trim($order->get_billing_city() . ($order->get_billing_address_1() ? ' - ' . $order->get_billing_address_1() : ''));
+
+        $list[] = [
+            'id'           => $order->get_id(),
+            'date'         => $date_str,
+            'customer'     => $customer_name,
+            'phone'        => $phone ?: '-',
+            'wa_phone'     => $wa_phone,
+            'city'         => $city ?: '-',
+            'items'        => !empty($items_desc) ? implode('، ', array_slice($items_desc, 0, 3)) . (count($items_desc) > 3 ? ' (+' . (count($items_desc) - 3) . ')' : '') : '-',
+            'total'        => round($order_total, 2),
+            'status'       => $st,
+            'status_label' => $status_labels[$st] ?? $st,
+        ];
+    }
+
+    $summary['total_revenue'] = round($summary['total_revenue'], 2);
+    $summary['today_revenue'] = round($summary['today_revenue'], 2);
+
+    return rest_ensure_response([
+        'ok'      => true,
+        'summary' => $summary,
+        'orders'  => $list,
+    ]);
+}
+
+function paris_portal_api_update_order_status($request) {
+    $params = $request->get_json_params() ?: $request->get_params();
+    $order_id = (int) ($params['order_id'] ?? 0);
+    $new_status = sanitize_key((string) ($params['status'] ?? ''));
+
+    $allowed = ['pending', 'processing', 'on-hold', 'completed', 'cancelled'];
+    if ($order_id <= 0 || !in_array($new_status, $allowed, true)) {
+        return new WP_Error('invalid_params', 'بيانات الطلب أو الحالة غير صالحة', ['status' => 400]);
+    }
+
+    $order = wc_get_order($order_id);
+    if (!$order) {
+        return new WP_Error('not_found', 'الطلب غير موجود', ['status' => 404]);
+    }
+
+    $order->update_status($new_status, 'تم تحديث الحالة من لوحة تحكم مول باريس');
+    return rest_ensure_response([
+        'ok'      => true,
+        'message' => 'تم تحديث حالة الطلب #' . $order_id . ' بنجاح!',
+    ]);
 }

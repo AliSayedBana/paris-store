@@ -120,13 +120,15 @@
       background: #e8ece8;
       padding: 6px;
       border-radius: 50px;
-      max-width: 750px;
+      max-width: 920px;
+      flex-wrap: wrap;
       margin: 0 auto 25px;
       box-shadow: inset 0 2px 6px rgba(0,0,0,0.06);
     }
     .view-switch-btn {
       flex: 1;
-      padding: 12px 20px;
+      padding: 12px 18px;
+      white-space: nowrap;
       border: none;
       border-radius: 50px;
       font-family: inherit;
@@ -781,6 +783,12 @@
         <span>إضافة ورفع منتج جديد</span>
         <span class="view-tab-badge" style="background:#25d366; color:#fff;">سريع وسهل ⚡</span>
       </button>
+
+      <button type="button" class="view-switch-btn" id="btnViewOrders" onclick="switchAdminView('orders')">
+        <span>📊</span>
+        <span>الطلبات والمبيعات</span>
+        <span class="view-tab-badge" id="ordersBadgeCount" style="background:#c59b27; color:#fff;">0</span>
+      </button>
     </div>
 
     <!-- ===================== VIEW 1: PRODUCTS LIST ===================== -->
@@ -1138,6 +1146,80 @@
 
     </div>
 
+    <!-- ===================== VIEW 3: ORDERS & SALES ANALYTICS ===================== -->
+    <div id="ordersAnalyticsView" style="display:none;">
+
+      <!-- 4 Live Sales & Orders KPI Cards -->
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-icon" style="background:#e8f5e9;">💰</div>
+          <div>
+            <div class="stat-number" id="ordStatRevenue" style="color:#1b5e20;">0 ج.م</div>
+            <div class="stat-label">إجمالي المبيعات</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon" style="background:#fff8e1;">📈</div>
+          <div>
+            <div class="stat-number" id="ordStatToday" style="color:#b28704;">0 ج.م</div>
+            <div class="stat-label">مبيعات اليوم</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon" style="background:#e3f2fd;">⏳</div>
+          <div>
+            <div class="stat-number" id="ordStatPending" style="color:#1565c0;">0</div>
+            <div class="stat-label">طلبات قيد التنفيذ</div>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon" style="background:#e8f5e9;">✅</div>
+          <div>
+            <div class="stat-number" id="ordStatCompleted" style="color:#2e7d32;">0</div>
+            <div class="stat-label">طلبات مكتملة</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filter & Refresh Bar -->
+      <div class="toolbar-card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <strong style="color:var(--paris-forest); font-size:15px;">📋 سجل طلبات العملاء المباشر</strong>
+          <select id="filterOrderStatus" class="form-control" style="width:auto; min-width:170px;" onchange="loadOrdersAnalytics()">
+            <option value="all">كل حالات الطلبات</option>
+            <option value="processing">قيد التجهيز</option>
+            <option value="on-hold">قيد الانتظار</option>
+            <option value="pending">بانتظار الدفع</option>
+            <option value="completed">مكتمل ✅</option>
+            <option value="cancelled">ملغي</option>
+          </select>
+        </div>
+        <button type="button" class="admin-btn admin-btn-outline" onclick="loadOrdersAnalytics()">🔄 تحديث الطلبات</button>
+      </div>
+
+      <!-- Orders Table -->
+      <div class="table-container">
+        <table class="products-table">
+          <thead>
+            <tr>
+              <th>رقم الطلب</th>
+              <th>التاريخ</th>
+              <th>العميل والهاتف</th>
+              <th>المدينة / العنوان</th>
+              <th>المنتجات</th>
+              <th>الإجمالي</th>
+              <th>حالة الطلب</th>
+              <th>تواصل</th>
+            </tr>
+          </thead>
+          <tbody id="ordersTableBody">
+            <tr><td colspan="8" style="text-align:center; padding:30px; color:#888;">جاري تحميل الطلبات...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+    </div>
+
   </main>
 
   <!-- ===================== MODAL: EDIT PRODUCT ===================== -->
@@ -1369,6 +1451,7 @@
 
         applyRoleUI();
         loadProducts();
+        loadOrdersAnalytics();
       } catch (err) {
         window.location.href = '/paris-login';
       }
@@ -1457,24 +1540,108 @@
     function switchAdminView(view, targetMall) {
       const btnList = document.getElementById('btnViewList');
       const btnStudio = document.getElementById('btnViewStudio');
+      const btnOrders = document.getElementById('btnViewOrders');
       const viewList = document.getElementById('productsListView');
       const viewStudio = document.getElementById('uploadStudioView');
+      const viewOrders = document.getElementById('ordersAnalyticsView');
+
+      [btnList, btnStudio, btnOrders].forEach(b => { if (b) b.classList.remove('active'); });
+      [viewList, viewStudio, viewOrders].forEach(v => { if (v) v.style.display = 'none'; });
 
       if (view === 'studio') {
-        btnList.classList.remove('active');
-        btnStudio.classList.add('active');
-        viewList.style.display = 'none';
-        viewStudio.style.display = 'block';
-
-        if (targetMall) {
-          selectStudioMall(targetMall);
-        }
+        if (btnStudio) btnStudio.classList.add('active');
+        if (viewStudio) viewStudio.style.display = 'block';
+        if (targetMall) selectStudioMall(targetMall);
         window.scrollTo({ top: 120, behavior: 'smooth' });
+      } else if (view === 'orders') {
+        if (btnOrders) btnOrders.classList.add('active');
+        if (viewOrders) viewOrders.style.display = 'block';
+        loadOrdersAnalytics();
       } else {
-        btnStudio.classList.remove('active');
-        btnList.classList.add('active');
-        viewStudio.style.display = 'none';
-        viewList.style.display = 'block';
+        if (btnList) btnList.classList.add('active');
+        if (viewList) viewList.style.display = 'block';
+      }
+    }
+
+    async function loadOrdersAnalytics() {
+      const statusEl = document.getElementById('filterOrderStatus');
+      const statusVal = statusEl ? statusEl.value : 'all';
+      const tbody = document.getElementById('ordersTableBody');
+      if (tbody) tbody.style.opacity = '0.5';
+      try {
+        const res = await fetch('/wp-json/paris/v1/orders?status=' + encodeURIComponent(statusVal), { credentials: 'same-origin' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const s = data.summary || {};
+        const elRev = document.getElementById('ordStatRevenue');
+        const elToday = document.getElementById('ordStatToday');
+        const elPend = document.getElementById('ordStatPending');
+        const elComp = document.getElementById('ordStatCompleted');
+        const elBadge = document.getElementById('ordersBadgeCount');
+        if (elRev) elRev.innerText = Number(s.total_revenue || 0).toLocaleString('en-US') + ' ج.م';
+        if (elToday) elToday.innerText = Number(s.today_revenue || 0).toLocaleString('en-US') + ' ج.م';
+        if (elPend) elPend.innerText = Number(s.pending_orders || 0).toLocaleString('en-US');
+        if (elComp) elComp.innerText = Number(s.completed_orders || 0).toLocaleString('en-US');
+        if (elBadge) elBadge.innerText = Number(s.total_orders || 0).toLocaleString('en-US');
+
+        const orders = data.orders || [];
+        if (!tbody) return;
+        if (orders.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:36px; color:#7d8c85; font-weight:700;">لا توجد طلبات مسجلة حالياً في هذا العرض.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = orders.map(o => {
+          const waBtn = o.wa_phone
+            ? `<a href="https://wa.me/${o.wa_phone}?text=${encodeURIComponent('أهلاً ' + o.customer + '، بخصوص طلبك رقم #' + o.id + ' من مول باريس التجاري')}" target="_blank" rel="noopener" class="admin-btn admin-btn-outline" style="background:#e8f5e9; color:#1b5e20; border-color:#c8e6c9; padding:5px 10px; font-size:12px; text-decoration:none;">💬 واتساب</a>`
+            : '-';
+          return `
+            <tr>
+              <td><strong>#${o.id}</strong></td>
+              <td style="font-size:12px; color:#666; white-space:nowrap;">${o.date}</td>
+              <td>
+                <div style="font-weight:800; color:var(--paris-forest);">${o.customer}</div>
+                <div style="font-size:12px; color:#666;">${o.phone}</div>
+              </td>
+              <td style="font-size:12.5px; color:#444; max-width:190px;">${o.city}</td>
+              <td style="font-size:12.5px; color:#333; max-width:230px;">${o.items}</td>
+              <td><strong style="font-size:14.5px; color:var(--paris-forest); white-space:nowrap;">${Number(o.total).toLocaleString('en-US')} ج.م</strong></td>
+              <td>
+                <select class="form-control" style="padding:5px 8px; font-size:12px; min-width:125px;" onchange="updateOrderStatus(${o.id}, this.value)">
+                  <option value="processing" ${o.status === 'processing' ? 'selected' : ''}>قيد التجهيز</option>
+                  <option value="on-hold" ${o.status === 'on-hold' ? 'selected' : ''}>قيد الانتظار</option>
+                  <option value="pending" ${o.status === 'pending' ? 'selected' : ''}>بانتظار الدفع</option>
+                  <option value="completed" ${o.status === 'completed' ? 'selected' : ''}>مكتمل ✅</option>
+                  <option value="cancelled" ${o.status === 'cancelled' ? 'selected' : ''}>ملغي</option>
+                </select>
+              </td>
+              <td>${waBtn}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (e) {
+        console.error('Error loading orders:', e);
+      } finally {
+        if (tbody) tbody.style.opacity = '1';
+      }
+    }
+
+    async function updateOrderStatus(orderId, newStatus) {
+      try {
+        const res = await fetch('/wp-json/paris/v1/orders/status', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ order_id: orderId, status: newStatus })
+        });
+        const data = await res.json();
+        if (res.ok && data.ok) {
+          showToast('✅ ' + (data.message || 'تم تحديث حالة الطلب'));
+          loadOrdersAnalytics();
+        } else {
+          showToast('تعذر تحديث حالة الطلب');
+        }
+      } catch (e) {
+        showToast('حدث خطأ أثناء تحديث الحالة');
       }
     }
 

@@ -212,10 +212,19 @@ $account_url = function_exists('wc_get_page_permalink') ? wc_get_page_permalink(
 
     </div>
 
-    <!-- Bottom Bar (Rights & Made With Love) -->
+    <!-- Bottom Bar (Rights, Legal Policy Links & Made With Love) -->
     <div class="paris-footer-bottom-bar">
       <div class="bottom-bar-right">
         <span>جميع الحقوق محفوظة © مول باريس التجاري 2026</span>
+      </div>
+      <div class="footer-policy-links" aria-label="السياسات والأحكام">
+        <a href="<?php echo esc_url(home_url('/paris-privacy-policy/')); ?>">سياسة الخصوصية</a>
+        <span class="policy-sep">•</span>
+        <a href="<?php echo esc_url(home_url('/return-policy/')); ?>">الاستبدال والاسترجاع</a>
+        <span class="policy-sep">•</span>
+        <a href="<?php echo esc_url(home_url('/shipping-policy/')); ?>">الشحن والتوصيل</a>
+        <span class="policy-sep">•</span>
+        <a href="<?php echo esc_url(home_url('/terms-and-conditions/')); ?>">الشروط والأحكام</a>
       </div>
       <div class="bottom-bar-left">
         <span>صنع بكل حب ❤️</span>
